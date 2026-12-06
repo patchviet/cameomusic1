@@ -1,4 +1,4 @@
-/* sky-audio.js — Nghe thử sheet Sky (text thuần + JSON sky-music.herokuapp.com) */
+/* sky-audio.js — Nghe thử sheet Sky với âm thanh mô phỏng Piano */
 let skyPlayback = null;
 
 export function stopSkyAudio() {
@@ -75,28 +75,53 @@ function parseTextNote(tok) {
   return null;
 }
 
-function scheduleTone(ctx, freq, startAt, dur) {
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = 'sine';
-  osc.frequency.value = freq;
-  osc.connect(gain).connect(ctx.destination);
-  gain.gain.setValueAtTime(0, startAt);
-  gain.gain.linearRampToValueAtTime(0.16, startAt + 0.015);
-  gain.gain.exponentialRampToValueAtTime(0.001, startAt + dur);
-  osc.start(startAt);
-  osc.stop(startAt + dur + 0.02);
+// Hàm tạo âm thanh mô phỏng Piano (dùng nhiều hài + bộ lọc + envelope)
+function schedulePianoTone(ctx, freq, startAt, dur) {
+  // Kéo dài thời gian ngân của nốt (giống pedal piano)
+  const ringDur = Math.max(dur * 1.8, 1.5); 
 
-  const osc2 = ctx.createOscillator();
-  const g2 = ctx.createGain();
-  osc2.type = 'sine';
-  osc2.frequency.value = freq * 2;
-  osc2.connect(g2).connect(ctx.destination);
-  g2.gain.setValueAtTime(0, startAt);
-  g2.gain.linearRampToValueAtTime(0.04, startAt + 0.015);
-  g2.gain.exponentialRampToValueAtTime(0.001, startAt + dur * 0.6);
-  osc2.start(startAt);
-  osc2.stop(startAt + dur + 0.02);
+  // Bộ lọc cắt tần số cao để bớt chói tai
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(freq * 5, startAt); // Cắt tần số cao hơn nốt gốc 5 lần
+  filter.frequency.exponentialRampToValueAtTime(freq * 1.5, startAt + ringDur); // Âm tối dần khi tắt
+  
+  const masterGain = ctx.createGain();
+  masterGain.connect(filter);
+  filter.connect(ctx.destination);
+
+  // Envelope: Lên tiếng siêu nhanh (gõ phím), tắt dần tự nhiên
+  masterGain.gain.setValueAtTime(0, startAt);
+  masterGain.gain.linearRampToValueAtTime(0.15, startAt + 0.008); // Attack (8ms)
+  masterGain.gain.exponentialRampToValueAtTime(0.06, startAt + 0.1); // Decay (100ms)
+  masterGain.gain.exponentialRampToValueAtTime(0.001, startAt + ringDur); // Release
+
+  // Tạo các họa âm (Harmonics) để tạo độ ấm
+  const harmonics = [
+    { ratio: 1, type: 'triangle', vol: 1.0 }, // Hài cơ bản (ấm)
+    { ratio: 2, type: 'sine',     vol: 0.5 }, // Hài bậc 2
+    { ratio: 3, type: 'sine',     vol: 0.2 }, // Hài bậc 3
+    { ratio: 4, type: 'sine',     vol: 0.1 }  // Hài bậc 4
+  ];
+
+  harmonics.forEach(h => {
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = h.type;
+    osc.frequency.value = freq * h.ratio;
+    
+    // Thêm chút detune tạo hiệu ứng dàn nhạc (Unison)
+    osc.detune.value = (Math.random() - 0.5) * 8; 
+    
+    g.gain.value = h.vol;
+    osc.connect(g);
+    g.connect(masterGain);
+
+    osc.start(startAt);
+    osc.stop(startAt + ringDur + 0.05); // Dừng sau khi envelope tắt hẳn
+  });
+
+  return ringDur;
 }
 
 export function playSkySheet(text, opts = {}) {
@@ -128,12 +153,20 @@ function playJson(json, maxNotes, maxTimeMs) {
     const freq = skyKeyFreq(n.key, json.pitchLevel);
     if (!freq) return;
     played++;
+    
     const startMs = n.time || 0;
     const nextMs = i < notes.length - 1 ? notes[i + 1].time : startMs + 400;
-    let durSec = Math.min(1.2, Math.max(0.1, ((nextMs - startMs) / 1000) * 0.9));
+    
+    // Tính khoảng cách giữa các nốt (dùng để lấy độ dài gõ)
+    let durSec = Math.min(1.5, Math.max(0.1, ((nextMs - startMs) / 1000) * 0.9));
     if (!isFinite(durSec) || durSec <= 0) durSec = 0.35;
-    scheduleTone(ctx, freq, t0 + startMs / 1000, durSec);
-    if (startMs / 1000 + durSec > maxEnd) maxEnd = startMs / 1000 + durSec;
+
+    // Lấy thời gian ngân thực tế từ hàm piano
+    const ringDur = schedulePianoTone(ctx, freq, t0 + startMs / 1000, durSec);
+    
+    // Tính tổng thời gian phát nhạc
+    const endAt = startMs / 1000 + ringDur;
+    if (endAt > maxEnd) maxEnd = endAt;
   });
 
   return { played, duration: maxEnd };
@@ -149,12 +182,15 @@ function playPlainText(text, maxNotes) {
   if (ctx.state === 'suspended') ctx.resume();
 
   const gap = 0.5, dur = 0.42, t0 = ctx.currentTime + 0.08;
-  let played = 0;
+  let played = 0, maxEnd = 0;
+  
   tokens.forEach((tok, i) => {
     const f = parseTextNote(tok);
     if (!f) return;
     played++;
-    scheduleTone(ctx, f, t0 + i * gap, dur);
+    const ringDur = schedulePianoTone(ctx, f, t0 + i * gap, dur);
+    const endAt = (i * gap) + ringDur;
+    if (endAt > maxEnd) maxEnd = endAt;
   });
-  return { played, duration: tokens.length * gap + dur };
+  return { played, duration: maxEnd };
 }
