@@ -372,6 +372,27 @@ const LOGO_FULL = `<svg viewBox="0 0 64 64" role="img" aria-label="Logo" xmlns="
 <path d="M42.2 44V23.5" stroke="#f2d18b" stroke-width="3.4" stroke-linecap="round"/>
 <path d="M42.2 23.5c3.6.4 6 2.2 7.4 4.8" stroke="#f2d18b" stroke-width="3.4" stroke-linecap="round" fill="none"/></svg>`;
 
+// Hàm ép trình duyệt tải file về máy
+window.forceDownload = async function(url, title) {
+  if (!url) return alert('File không tồn tại!');
+  try {
+    const res = await fetch(url);
+    const blob = await res.blob();
+    const a = document.createElement('a');
+    const objectUrl = URL.createObjectURL(blob);
+    a.href = objectUrl;
+    let ext = '.txt';
+    const match = url.match(/\.([a-z0-9]+)(?:\?|$)/i);
+    if (match) ext = '.' + match[1];
+    a.download = title + ext;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(objectUrl);
+  } catch (err) {
+    window.open(url, '_blank'); 
+  }
+};
 /* QUERY HELPERS */
 const EMPTY_WALLET = { user_id:null, topup_balance:0, pending_earnings:0, available_earnings:0, locked_withdrawal:0, total_topup:0, total_earned:0, total_withdrawn:0 };
 const currentUser = () => cache.profile;
@@ -773,12 +794,12 @@ function sheetView(id) {
 
   let buyArea = '';
   if (s.price > 0) {
-    if (access) buyArea = `<button class="btn primary" data-act="download" data-id="${s.id}">${icon('download')} Tải sheet</button>`;
+    if (access) buyArea = `<button class="btn primary" onclick="window.forceDownload('${esc(s.file_url)}', '${esc(s.title)}')">${icon('download')} Tải sheet</button>`;
     else if (!u) buyArea = `<a class="btn primary" href="#/login">${icon('lock')} Đăng nhập để mua</a>`;
     else if (wallet.topup_balance >= s.price) buyArea = `<button class="btn gold" data-act="buy" data-id="${s.id}">${icon('wallet')} Mua ngay · ${fmtVnd(s.price)}</button>`;
     else buyArea = `<button class="btn gold" data-act="needTopup" data-id="${s.id}">${icon('wallet')} Mua ngay · ${fmtVnd(s.price)}</button>`;
   } else {
-    buyArea = u ? `<button class="btn primary" data-act="download" data-id="${s.id}">${icon('download')} Tải sheet miễn phí</button>`
+    buyArea = u ? `<button class="btn primary" onclick="window.forceDownload('${esc(s.file_url)}', '${esc(s.title)}')">${icon('download')} Tải sheet miễn phí</button>`
                 : `<a class="btn primary" href="#/login">${icon('lock')} Đăng nhập để tải</a>`;
   }
 
