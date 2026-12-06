@@ -2664,43 +2664,32 @@ import { playSkySheet, stopSkyAudio } from './sky-audio.js';
 
 const PLAY_ICON = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="18" r="3"/><circle cx="18" cy="16" r="3"/><path d="M10 18V6l11-2v12"/></svg>`;
 
-function getSheetText() {
-  const pre = document.querySelector('pre.sheet');
-  return pre ? pre.textContent : '';
-}
-
 function injectAudioButtons() {
   const actions = document.querySelector('.actions');
   if (!actions) return;
   if (document.querySelector('#skyAudioBtn')) return;
-
   const pre = document.querySelector('pre.sheet');
   if (!pre) return;
 
   const isLocked = pre.classList.contains('locked');
-  const limit = isLocked ? 15 : 500;
+  const maxTimeMs = isLocked ? 12000 : Infinity;   // khoá: 12 giây đầu
+  const maxNotes = 20000;
 
   const btnPlay = document.createElement('button');
   btnPlay.id = 'skyAudioBtn';
   btnPlay.className = 'btn gold';
   btnPlay.innerHTML = `${PLAY_ICON} Nghe thử`;
   btnPlay.onclick = () => {
-    const text = getSheetText();
-    if (!text.trim()) {
-      btnPlay.textContent = 'Sheet trống';
-      return;
-    }
-    const n = playSkySheet(text, limit);
-    if (n === 0) {
-      btnPlay.textContent = 'Không có nốt';
-      return;
-    }
+    const text = pre.textContent || '';
+    if (!text.trim()) { btnPlay.textContent = 'Sheet trống'; return; }
+    const r = playSkySheet(text, { maxNotes, maxTimeMs });
+    if (r.encrypted) { btnPlay.textContent = 'Sheet đã mã hoá'; return; }
+    if (!r.played) { btnPlay.textContent = 'Không đọc được nốt'; return; }
+    const orig = btnPlay.innerHTML;
     btnPlay.disabled = true;
-    btnPlay.innerHTML = `${PLAY_ICON} ♪ Đang phát ${n} nốt…`;
-    setTimeout(() => {
-      btnPlay.disabled = false;
-      btnPlay.innerHTML = `${PLAY_ICON} Nghe thử`;
-    }, n * 500 + 800);
+    btnPlay.innerHTML = `${PLAY_ICON} ♪ ${r.played} nốt · ${Math.ceil(r.duration)}s${isLocked ? ' (preview)' : ''}`;
+    setTimeout(() => { btnPlay.disabled = false; btnPlay.innerHTML = orig; },
+               r.duration * 1000 + 500);
   };
 
   const btnStop = document.createElement('button');
@@ -2712,18 +2701,10 @@ function injectAudioButtons() {
   actions.appendChild(btnStop);
 }
 
-// Hook vào mọi lần render / đổi route
-window.addEventListener('hashchange', () => {
-  stopSkyAudio();
-  setTimeout(injectAudioButtons, 120);
-});
+window.addEventListener('hashchange', () => { stopSkyAudio(); setTimeout(injectAudioButtons, 120); });
 window.addEventListener('load', () => setTimeout(injectAudioButtons, 250));
-
-// Bắt luôn khi app re-render nội bộ (Supabase realtime...)
 new MutationObserver(() => {
-  if (document.querySelector('.actions') && !document.querySelector('#skyAudioBtn')) {
-    injectAudioButtons();
-  }
+  if (document.querySelector('.actions') && !document.querySelector('#skyAudioBtn')) injectAudioButtons();
 }).observe(document.body, { childList: true, subtree: true });
 </script>
 </body>
