@@ -8,10 +8,6 @@ export function stopSkyAudio() {
   }
 }
 
-/* Layout 15 phím Sky (pitchLevel 5 = mặc định, đàn harp)
-   0-4   (hàng trên)  C5 D5 E5 F5 G5
-   5-9   (hàng giữa)  A4 B4 C5 D5 E5
-   10-14 (hàng dưới)  F4 G4 A4 B4 C5  */
 const SKY_KEY_MIDI = [
   72, 74, 76, 77, 79,
   69, 71, 72, 74, 76,
@@ -40,7 +36,6 @@ function detectSkyJson(text) {
   let pitchLevel = 5;
   let notes = [];
 
-  // Cách 1: Thử parse chuẩn JSON (nếu file không bị cắt cụt)
   try {
     const parsed = JSON.parse(text);
     const song = Array.isArray(parsed) ? parsed[0] : parsed;
@@ -49,11 +44,9 @@ function detectSkyJson(text) {
       notes = song.songNotes.map(n => ({ time: Number(n.time) || 0, key: n.key }));
     }
   } catch (e) {
-    // Cách 2: Regex lỏng (dành cho file bị cắt ngắn hoặc có thuộc tính lạ)
     const pitchMatch = text.match(/"pitchLevel"\s*:\s*(\d+)/);
     pitchLevel = pitchMatch ? parseInt(pitchMatch[1], 10) : 5;
     
-    // Regex mới: Không cần đóng ngoặc ngay lập tức, chỉ cần tìm cặp time/key
     const re = /"time"\s*:\s*(\d+)\s*,\s*"key"\s*:\s*"([^"]+)"/g;
     let m;
     while ((m = re.exec(text)) !== null) {
