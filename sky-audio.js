@@ -1,4 +1,4 @@
-/* sky-audio.js — Bản Piano cơ bản, chắc chắn 100% có tiếng */
+/* sky-audio.js — Bản Piano tối ưu, chống lag và bỏ qua khoảng lặng */
 let skyPlayback = null;
 
 export function stopSkyAudio() {
@@ -46,6 +46,7 @@ function detectSkyJson(text) {
   } catch (e) {
     const pitchMatch = text.match(/"pitchLevel"\s*:\s*(\d+)/);
     pitchLevel = pitchMatch ? parseInt(pitchMatch[1], 10) : 5;
+    
     const re = /"time"\s*:\s*(\d+)\s*,\s*"key"\s*:\s*"([^"]+)"/g;
     let m;
     while ((m = re.exec(text)) !== null) {
@@ -74,16 +75,15 @@ function parseTextNote(tok) {
   return null;
 }
 
-// Tạo âm thanh Piano cơ bản: Sóng Triangle (ấm) + Sine (tiếng gõ)
+// Tạo âm thanh Piano: 1 sóng Triangle (ấm) + 1 sóng Sine (tiếng gõ)
 function schedulePianoTone(ctx, freq, startAt, dur) {
-  const ringDur = Math.max(dur * 1.5, 1.2); // Thời gian ngân của nốt
+  const ringDur = Math.max(dur * 1.5, 1.2); 
 
-  // Sóng 1: Triangle (âm ấm)
   const osc1 = ctx.createOscillator();
   osc1.type = 'triangle';
   osc1.frequency.value = freq;
+  osc1.detune.value = (Math.random() - 0.5) * 5; // Tạo độ rung tự nhiên
 
-  // Sóng 2: Sine (tạo tiếng lách cách gõ phím)
   const osc2 = ctx.createOscillator();
   osc2.type = 'sine';
   osc2.frequency.value = freq * 2;
@@ -93,7 +93,7 @@ function schedulePianoTone(ctx, freq, startAt, dur) {
   const masterGain = ctx.createGain();
 
   gain1.gain.value = 0.8;
-  gain2.gain.value = 0.2; // Âm gõ nhỏ hơn
+  gain2.gain.value = 0.15; 
 
   osc1.connect(gain1);
   osc2.connect(gain2);
@@ -101,10 +101,10 @@ function schedulePianoTone(ctx, freq, startAt, dur) {
   gain2.connect(masterGain);
   masterGain.connect(ctx.destination);
 
-  // Envelope: Lên nhanh (gõ phím) -> Tắt dần (ngân)
+  // Envelope: Gõ nhanh, tắt dần
   masterGain.gain.setValueAtTime(0, startAt);
-  masterGain.gain.linearRampToValueAtTime(0.2, startAt + 0.01); // 10ms lên tiếng
-  masterGain.gain.exponentialRampToValueAtTime(0.001, startAt + ringDur); // Tắt dần
+  masterGain.gain.linearRampToValueAtTime(0.25, startAt + 0.01); 
+  masterGain.gain.exponentialRampToValueAtTime(0.001, startAt + ringDur); 
 
   osc1.start(startAt);
   osc1.stop(startAt + ringDur + 0.05);
@@ -116,7 +116,10 @@ function schedulePianoTone(ctx, freq, startAt, dur) {
 
 export function playSkySheet(text, opts = {}) {
   stopSkyAudio();
-  const { maxNotes = 20000, maxTimeMs = Infinity } = opts;
+  
+  // Tự động giới hạn 1500 nốt để chống lag (bất chấp index.html truyền 20000)
+  const maxNotes = Math.min(Number(opts.maxNotes) || 1500, 1500);
+  const maxTimeMs = isFinite(opts.maxTimeMs) ? opts.maxTimeMs : Infinity;
 
   const json = detectSkyJson(text);
   if (json) {
@@ -128,8 +131,18 @@ export function playSkySheet(text, opts = {}) {
 
 function playJson(json, maxNotes, maxTimeMs) {
   let notes = json.notes;
-  if (isFinite(maxTimeMs)) notes = notes.filter(n => n.time <= maxTimeMs);
-  if (isFinite(maxNotes)) notes = notes.slice(0, maxNotes);
+  if (!notes.length) return { played: 0, duration: 0 };
+
+  // XÓA KHOẢNG LẶNG: Lấy thời gian nốt đầu tiên làm mốc (bấm là kêu ngay)
+  const startOffset = notes[0].time || 0;
+
+  if (isFinite(maxTimeMs)) {
+    notes = notes.filter(n => (n.time - startOffset) <= maxTimeMs);
+  }
+  if (isFinite(maxNotes)) {
+    notes = notes.slice(0, maxNotes);
+  }
+  
   if (!notes.length) return { played: 0, duration: 0 };
 
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -144,8 +157,9 @@ function playJson(json, maxNotes, maxTimeMs) {
     if (!freq) return;
     played++;
     
-    const startMs = n.time || 0;
-    const nextMs = i < notes.length - 1 ? notes[i + 1].time : startMs + 400;
+    const startMs = (n.time || 0) - startOffset;
+    const nextMs = i < notes.length - 1 ? (notes[i + 1].time - startOffset) : startMs + 400;
+    
     let durSec = Math.min(1.5, Math.max(0.1, ((nextMs - startMs) / 1000) * 0.9));
     if (!isFinite(durSec) || durSec <= 0) durSec = 0.35;
 
