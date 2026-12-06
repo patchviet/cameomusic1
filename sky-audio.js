@@ -1,4 +1,4 @@
-/* sky-audio.js — Đã sửa chuẩn Mapping giống hệt tool MIDI (C4 liên tục) */
+/* sky-audio.js — Mapping chuẩn theo tool MIDI (0 = C4, 1 = D4, 2 = E4…) */
 let ctx = null;
 let buffers = {};
 let isLoaded = false;
@@ -60,22 +60,17 @@ export function stopSkyAudio() {
   if (ctx && ctx.state === 'running') ctx.suspend();
 }
 
-// CHUẨN HOÁ LẠI HÀM NÀY THEO ĐÚNG TOOL CỦA BẠN
-function skyKeyMidi(keyStr, pitchLevel = 5) {
+// ★ SỬA CHÍNH: mapping y hệt keyIdxToMidi trong tool của bạn
+//    refOct = 4, tonic = 0  →  refMidi = 60 (C4)
+function skyKeyMidi(keyStr) {
   const m = String(keyStr).trim().match(/Key(\d+)$/i);
   if (!m) return null;
   const keyIdx = parseInt(m[1], 10);
   if (keyIdx < 0 || keyIdx > 14) return null;
 
-  // Map 0=C4 (60), 1=D4 (62), 2=E4 (64)... y hệt tool
-  const refMidi = 60; 
-  let midi = refMidi + Math.floor(keyIdx / 7) * 12 + MAJOR_STEPS[keyIdx % 7];
-  
-  // Dịch quãng tám nếu pitchLevel khác 5
-  const octaveShift = (Number(pitchLevel) || 5) - 5;
-  midi += octaveShift * 12;
-  
-  return midi;
+  const refMidi = 60; // C4
+  // Công thức: refMidi + Math.floor(keyIdx/7)*12 + MAJOR_STEPS[keyIdx%7]
+  return refMidi + Math.floor(keyIdx / 7) * 12 + MAJOR_STEPS[keyIdx % 7];
 }
 
 function getSample(midi) {
@@ -97,9 +92,7 @@ function playMidiNote(midi, startAt) {
   source.playbackRate.value = Math.pow(2, (midi - baseMidi) / 12);
 
   const gain = ctx.createGain();
-  // CHUẨN THEO TOOL: Độ dài nốt cố định 0.4s, sau đó ngân thêm 1s cho đẹp
-  const noteDur = 0.4;
-  
+  const noteDur = 0.4; // giống tool: mỗi nốt dài 400ms
   gain.gain.setValueAtTime(1, startAt);
   gain.gain.setValueAtTime(1, startAt + noteDur);
   gain.gain.linearRampToValueAtTime(0.001, startAt + noteDur + 1.0); 
@@ -117,15 +110,12 @@ export async function playSkySheet(text, opts = {}) {
   if (ctx.state === 'suspended') await ctx.resume();
 
   let notes = [];
-  let pitchLevel = 5;
-  
   const isJson = text.includes('"songNotes"');
   if (isJson) {
     try {
       const parsed = JSON.parse(text);
       const song = Array.isArray(parsed) ? parsed[0] : parsed;
       if (song && Array.isArray(song.songNotes)) {
-        if (song.pitchLevel) pitchLevel = Number(song.pitchLevel);
         notes = song.songNotes.map(n => ({ time: Number(n.time) || 0, key: n.key }));
       }
     } catch (e) {
@@ -140,7 +130,7 @@ export async function playSkySheet(text, opts = {}) {
   if (!notes.length) return { played: 0, duration: 0 };
   notes.sort((a, b) => a.time - b.time);
 
-  // XÓA KHOẢNG LẶNG ĐẦU: Nốt đầu tiên luôn phát ở giây 0
+  // Xoá khoảng lặng đầu
   const startOffset = notes[0].time || 0;
   const maxNotes = isFinite(opts.maxNotes) ? opts.maxNotes : 20000;
   const maxTimeMs = isFinite(opts.maxTimeMs) ? opts.maxTimeMs : Infinity;
@@ -163,17 +153,10 @@ export async function playSkySheet(text, opts = {}) {
       const scheduledTime = startTime + noteTime;
 
       if (scheduledTime < time + lookahead) {
-        let midi = null;
-        if (isJson) midi = skyKeyMidi(n.key, pitchLevel);
-        else {
-          // Hỗ trợ text thuần A1-C7
-          const m = String(n.key).match(/^([A-Ca-c])([1-7])$/);
-          if (m) midi = 60 + { A: 0, B: 12, C: 24 }[m[1].toUpperCase()] + [0,2,4,5,7,9,11][+m[2]-1];
-        }
-
+        let midi = skyKeyMidi(n.key);
         if (midi !== null) {
           playMidiNote(midi, scheduledTime);
-          const endAt = noteTime + 1.4; // 0.4s phát + 1s ngân
+          const endAt = noteTime + 1.4;
           if (endAt > maxEnd) maxEnd = endAt;
         }
         nextNoteIndex++;
