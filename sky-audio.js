@@ -1,4 +1,4 @@
-/* sky-audio.js — Nghe thử sheet Sky với âm thanh mô phỏng Piano */
+/* sky-audio.js — Bản Piano cơ bản, chắc chắn 100% có tiếng */
 let skyPlayback = null;
 
 export function stopSkyAudio() {
@@ -46,7 +46,6 @@ function detectSkyJson(text) {
   } catch (e) {
     const pitchMatch = text.match(/"pitchLevel"\s*:\s*(\d+)/);
     pitchLevel = pitchMatch ? parseInt(pitchMatch[1], 10) : 5;
-    
     const re = /"time"\s*:\s*(\d+)\s*,\s*"key"\s*:\s*"([^"]+)"/g;
     let m;
     while ((m = re.exec(text)) !== null) {
@@ -75,51 +74,42 @@ function parseTextNote(tok) {
   return null;
 }
 
-// Hàm tạo âm thanh mô phỏng Piano (dùng nhiều hài + bộ lọc + envelope)
+// Tạo âm thanh Piano cơ bản: Sóng Triangle (ấm) + Sine (tiếng gõ)
 function schedulePianoTone(ctx, freq, startAt, dur) {
-  // Kéo dài thời gian ngân của nốt (giống pedal piano)
-  const ringDur = Math.max(dur * 1.8, 1.5); 
+  const ringDur = Math.max(dur * 1.5, 1.2); // Thời gian ngân của nốt
 
-  // Bộ lọc cắt tần số cao để bớt chói tai
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.setValueAtTime(freq * 5, startAt); // Cắt tần số cao hơn nốt gốc 5 lần
-  filter.frequency.exponentialRampToValueAtTime(freq * 1.5, startAt + ringDur); // Âm tối dần khi tắt
-  
+  // Sóng 1: Triangle (âm ấm)
+  const osc1 = ctx.createOscillator();
+  osc1.type = 'triangle';
+  osc1.frequency.value = freq;
+
+  // Sóng 2: Sine (tạo tiếng lách cách gõ phím)
+  const osc2 = ctx.createOscillator();
+  osc2.type = 'sine';
+  osc2.frequency.value = freq * 2;
+
+  const gain1 = ctx.createGain();
+  const gain2 = ctx.createGain();
   const masterGain = ctx.createGain();
-  masterGain.connect(filter);
-  filter.connect(ctx.destination);
 
-  // Envelope: Lên tiếng siêu nhanh (gõ phím), tắt dần tự nhiên
+  gain1.gain.value = 0.8;
+  gain2.gain.value = 0.2; // Âm gõ nhỏ hơn
+
+  osc1.connect(gain1);
+  osc2.connect(gain2);
+  gain1.connect(masterGain);
+  gain2.connect(masterGain);
+  masterGain.connect(ctx.destination);
+
+  // Envelope: Lên nhanh (gõ phím) -> Tắt dần (ngân)
   masterGain.gain.setValueAtTime(0, startAt);
-  masterGain.gain.linearRampToValueAtTime(0.15, startAt + 0.008); // Attack (8ms)
-  masterGain.gain.exponentialRampToValueAtTime(0.06, startAt + 0.1); // Decay (100ms)
-  masterGain.gain.exponentialRampToValueAtTime(0.001, startAt + ringDur); // Release
+  masterGain.gain.linearRampToValueAtTime(0.2, startAt + 0.01); // 10ms lên tiếng
+  masterGain.gain.exponentialRampToValueAtTime(0.001, startAt + ringDur); // Tắt dần
 
-  // Tạo các họa âm (Harmonics) để tạo độ ấm
-  const harmonics = [
-    { ratio: 1, type: 'triangle', vol: 1.0 }, // Hài cơ bản (ấm)
-    { ratio: 2, type: 'sine',     vol: 0.5 }, // Hài bậc 2
-    { ratio: 3, type: 'sine',     vol: 0.2 }, // Hài bậc 3
-    { ratio: 4, type: 'sine',     vol: 0.1 }  // Hài bậc 4
-  ];
-
-  harmonics.forEach(h => {
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = h.type;
-    osc.frequency.value = freq * h.ratio;
-    
-    // Thêm chút detune tạo hiệu ứng dàn nhạc (Unison)
-    osc.detune.value = (Math.random() - 0.5) * 8; 
-    
-    g.gain.value = h.vol;
-    osc.connect(g);
-    g.connect(masterGain);
-
-    osc.start(startAt);
-    osc.stop(startAt + ringDur + 0.05); // Dừng sau khi envelope tắt hẳn
-  });
+  osc1.start(startAt);
+  osc1.stop(startAt + ringDur + 0.05);
+  osc2.start(startAt);
+  osc2.stop(startAt + ringDur + 0.05);
 
   return ringDur;
 }
@@ -156,15 +146,10 @@ function playJson(json, maxNotes, maxTimeMs) {
     
     const startMs = n.time || 0;
     const nextMs = i < notes.length - 1 ? notes[i + 1].time : startMs + 400;
-    
-    // Tính khoảng cách giữa các nốt (dùng để lấy độ dài gõ)
     let durSec = Math.min(1.5, Math.max(0.1, ((nextMs - startMs) / 1000) * 0.9));
     if (!isFinite(durSec) || durSec <= 0) durSec = 0.35;
 
-    // Lấy thời gian ngân thực tế từ hàm piano
     const ringDur = schedulePianoTone(ctx, freq, t0 + startMs / 1000, durSec);
-    
-    // Tính tổng thời gian phát nhạc
     const endAt = startMs / 1000 + ringDur;
     if (endAt > maxEnd) maxEnd = endAt;
   });
