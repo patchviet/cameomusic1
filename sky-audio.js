@@ -1,9 +1,10 @@
-/* sky-audio.js — Bản Piano tối ưu, chống lag và bỏ qua khoảng lặng */
+/* sky-audio.js — Bản Piano tối ưu, chống lag tuyệt đối bằng Look-ahead Scheduler */
 let skyPlayback = null;
 
 export function stopSkyAudio() {
   if (skyPlayback) {
-    try { skyPlayback.close(); } catch {}
+    if (skyPlayback.timer) clearInterval(skyPlayback.timer);
+    try { skyPlayback.ctx.close(); } catch {}
     skyPlayback = null;
   }
 }
@@ -46,7 +47,6 @@ function detectSkyJson(text) {
   } catch (e) {
     const pitchMatch = text.match(/"pitchLevel"\s*:\s*(\d+)/);
     pitchLevel = pitchMatch ? parseInt(pitchMatch[1], 10) : 5;
-    
     const re = /"time"\s*:\s*(\d+)\s*,\s*"key"\s*:\s*"([^"]+)"/g;
     let m;
     while ((m = re.exec(text)) !== null) {
@@ -101,7 +101,6 @@ function schedulePianoTone(ctx, freq, startAt, dur) {
   gain2.connect(masterGain);
   masterGain.connect(ctx.destination);
 
-  // Envelope: Gõ nhanh, tắt dần
   masterGain.gain.setValueAtTime(0, startAt);
   masterGain.gain.linearRampToValueAtTime(0.25, startAt + 0.01); 
   masterGain.gain.exponentialRampToValueAtTime(0.001, startAt + ringDur); 
@@ -110,86 +109,84 @@ function schedulePianoTone(ctx, freq, startAt, dur) {
   osc1.stop(startAt + ringDur + 0.05);
   osc2.start(startAt);
   osc2.stop(startAt + ringDur + 0.05);
-
-  return ringDur;
 }
 
 export function playSkySheet(text, opts = {}) {
   stopSkyAudio();
   
-  // Tự động giới hạn 1500 nốt để chống lag (bất chấp index.html truyền 20000)
-  const maxNotes = Math.min(Number(opts.maxNotes) || 1500, 1500);
+  const maxNotes = Math.min(Number(opts.maxNotes) || 5000, 5000);
   const maxTimeMs = isFinite(opts.maxTimeMs) ? opts.maxTimeMs : Infinity;
 
   const json = detectSkyJson(text);
+  let notes = [];
+  let pitchLevel = 5;
+
   if (json) {
     if (json.encrypted) return { played: 0, duration: 0, encrypted: true };
-    return playJson(json, maxNotes, maxTimeMs);
+    notes = json.notes;
+    pitchLevel = json.pitchLevel;
+  } else {
+    // Parse plain text
+    const tokens = (String(text).match(/[A-Ca-c][1-7]|\b(?:[1-9]|1[0-9]|2[01])\b/g) || []).slice(0, maxNotes);
+    notes = tokens.map((tok, i) => ({ time: i * 500, key: tok })); // Giả lập time cho text thuần
   }
-  return playPlainText(text, maxNotes);
-}
 
-function playJson(json, maxNotes, maxTimeMs) {
-  let notes = json.notes;
   if (!notes.length) return { played: 0, duration: 0 };
 
-  // XÓA KHOẢNG LẶNG: Lấy thời gian nốt đầu tiên làm mốc (bấm là kêu ngay)
+  // Cắt khoảng lặng đầu (nếu có)
   const startOffset = notes[0].time || 0;
-
-  if (isFinite(maxTimeMs)) {
-    notes = notes.filter(n => (n.time - startOffset) <= maxTimeMs);
-  }
-  if (isFinite(maxNotes)) {
-    notes = notes.slice(0, maxNotes);
-  }
+  if (isFinite(maxTimeMs)) notes = notes.filter(n => (n.time - startOffset) <= maxTimeMs);
+  if (isFinite(maxNotes)) notes = notes.slice(0, maxNotes);
   
   if (!notes.length) return { played: 0, duration: 0 };
 
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  skyPlayback = ctx;
   if (ctx.state === 'suspended') ctx.resume();
 
-  const t0 = ctx.currentTime + 0.15;
-  let played = 0, maxEnd = 0;
+  // Thiết lập bộ đếm thời gian
+  const startTime = ctx.currentTime + 0.1; 
+  let nextNoteIndex = 0;
+  let maxEnd = 0;
 
-  notes.forEach((n, i) => {
-    const freq = skyKeyFreq(n.key, json.pitchLevel);
-    if (!freq) return;
-    played++;
-    
-    const startMs = (n.time || 0) - startOffset;
-    const nextMs = i < notes.length - 1 ? (notes[i + 1].time - startOffset) : startMs + 400;
-    
-    let durSec = Math.min(1.5, Math.max(0.1, ((nextMs - startMs) / 1000) * 0.9));
-    if (!isFinite(durSec) || durSec <= 0) durSec = 0.35;
+  // Hàm cập nhật âm thanh mỗi 25ms
+  const timer = setInterval(() => {
+    const time = ctx.currentTime;
+    const lookahead = 0.15; // Lên lịch trước 150ms
 
-    const ringDur = schedulePianoTone(ctx, freq, t0 + startMs / 1000, durSec);
-    const endAt = startMs / 1000 + ringDur;
-    if (endAt > maxEnd) maxEnd = endAt;
-  });
+    while (nextNoteIndex < notes.length) {
+      const n = notes[nextNoteIndex];
+      const noteTime = (n.time - startOffset) / 1000;
+      const scheduledTime = startTime + noteTime;
 
-  return { played, duration: maxEnd };
-}
+      if (scheduledTime < time + lookahead) {
+        let freq = null;
+        if (json) freq = skyKeyFreq(n.key, pitchLevel);
+        else freq = parseTextNote(n.key);
 
-function playPlainText(text, maxNotes) {
-  const tokens = (String(text).match(/[A-Ca-c][1-7]|\b(?:[1-9]|1[0-9]|2[01])\b/g) || [])
-    .slice(0, maxNotes);
-  if (!tokens.length) return { played: 0, duration: 0 };
+        if (freq) {
+          const nextMs = nextNoteIndex < notes.length - 1 ? (notes[nextNoteIndex + 1].time - startOffset) : (n.time - startOffset) + 400;
+          let durSec = Math.min(1.5, Math.max(0.1, ((nextMs - (n.time - startOffset)) / 1000) * 0.9));
+          if (!isFinite(durSec) || durSec <= 0) durSec = 0.35;
+          
+          schedulePianoTone(ctx, freq, scheduledTime, durSec);
+          const endAt = noteTime + Math.max(durSec * 1.5, 1.2);
+          if (endAt > maxEnd) maxEnd = endAt;
+        }
+        nextNoteIndex++;
+      } else {
+        break; // Chưa tới thời gian, chờ vòng lặp sau
+      }
+    }
 
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  skyPlayback = ctx;
-  if (ctx.state === 'suspended') ctx.resume();
+    // Nếu đã phát hết và đợi âm thanh cuối ngân xong thì dọn dẹp
+    if (nextNoteIndex >= notes.length && time > startTime + maxEnd + 1.0) {
+      clearInterval(timer);
+      try { ctx.close(); } catch {}
+      if (skyPlayback && skyPlayback.ctx === ctx) skyPlayback = null;
+    }
+  }, 25);
 
-  const gap = 0.5, dur = 0.42, t0 = ctx.currentTime + 0.08;
-  let played = 0, maxEnd = 0;
-  
-  tokens.forEach((tok, i) => {
-    const f = parseTextNote(tok);
-    if (!f) return;
-    played++;
-    const ringDur = schedulePianoTone(ctx, f, t0 + i * gap, dur);
-    const endAt = (i * gap) + ringDur;
-    if (endAt > maxEnd) maxEnd = endAt;
-  });
-  return { played, duration: maxEnd };
+  skyPlayback = { ctx, timer };
+
+  return { played: notes.length, duration: maxEnd };
 }
