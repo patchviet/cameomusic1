@@ -255,145 +255,77 @@ footer.site{margin-top:auto;border-top:1px solid var(--line);background:rgba(8,1
 .alert-pulse{animation:pulse 1.4s ease-in-out infinite}
 @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,123,138,.5)}50%{box-shadow:0 0 0 8px rgba(255,123,138,0)}}
 /* ============================================================
-   MOBILE OVERFLOW FIX — Sửa tràn màn hình trên điện thoại
+   FIX TRIỆT ĐỂ LỖI TRÀN MÀN HÌNH MOBILE (Dựa trên ảnh chụp)
    ============================================================ */
 
-/* ---------- 1) CHẶN CUỘN NGANG TOÀN TRANG ---------- */
+/* 1. Chặn cuộn ngang toàn trang */
 html, body {
   max-width: 100%;
-  overflow-x: hidden;   /* fallback cho trình duyệt cũ */
-  overflow-x: clip;     /* trình duyệt mới: giữ được sticky header */
+  overflow-x: hidden;
 }
 
-/* ---------- 2) ẢNH / SVG KHÔNG VƯỢT KHUNG ---------- */
-img, svg, video, canvas {
-  max-width: 100%;
-  height: auto;
+/* 2. SỬA LỖI LỚN NHẤT: CSS Grid bị phình to do text dài */
+.detail {
+  grid-template-columns: 340px minmax(0, 1fr) !important;
+}
+@media (max-width: 860px) {
+  .detail {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
 }
 
-/* ---------- 3) CHO FLEX/GRID CON CO LẠI + NGẮT CHỮ DÀI ----------
-   Các class dưới đây chứa text dài hoặc số tiền lớn,
-   thiếu min-width:0 sẽ đẩy khung cha rộng ra ngoài viewport. */
-.comment .body,
-.comment .txt,
-.notif .body,
-.notif p,
-.notif b,
-.notice,
-.method-row > div,
-.owner-box > div,
-.withdraw-summary,
-.card-body,
-.modal,
-.form-box,
-.copy-field .v,
-.detail,
-.section-head,
-.wallet-hero,
-.preview-box,
-.creator-card .info,
-.wallet-tile,
-.kpi .card,
-.stat,
-.wallet-menu-row span,
-.dropdown .who,
-.userbtn {
-  min-width: 0;
-  overflow-wrap: break-word;
-  word-break: break-word;
+/* 3. Sửa khối xem trước TXT: Cho phép tự động xuống dòng thay vì đẩy khung */
+pre.sheet {
+  white-space: pre-wrap !important;
+  word-break: break-all !important;
 }
 
-/* ---------- 4) SỬA HEADER TRÊN TABLET/MOBILE (<1080px) ----------
-   Lỗi gốc: .hdr-in{padding:12px 0} xoá mất lề 20px của .wrap
-   khiến search bar & nút user dính sát mép / tràn ra ngoài */
+/* 4. Sửa Header trên mobile (Logo - Nút - Search) */
 @media (max-width: 1080px) {
-  .wrap.hdr-in {
-    padding: 12px 20px;   /* giữ lề 2 bên 20px */
+  .hdr-in {
+    padding: 12px 14px !important; 
+    row-gap: 12px;
   }
-
-  /* Dropdown menu phải nằm gọn trong màn hình */
-  .dropdown {
-    position: fixed;
-    top: 76px;
-    left: 14px;
-    right: 14px;
-    max-width: calc(100vw - 28px);
+  .brand {
+    flex: 1; /* Logo chiếm khoảng trống */
+  }
+  .burger {
+    margin-left: 0 !important;
+  }
+  .search {
+    order: 5 !important; /* Đẩy thanh search xuống dưới cùng */
+    width: 100%;
+  }
+  .search input {
+    width: 100% !important;
+    box-sizing: border-box; /* Đảm bảo padding không làm tràn */
+  }
+  /* Nhóm nút Đăng nhập/Đăng ký */
+  .hdr-in > .row {
+    order: 4;
+    width: 100%;
+    justify-content: flex-start;
   }
 }
 
-/* ---------- 5) ĐIỆN THOẠI (≤ 480px) ----------
-   Giảm font-size & padding để nội dung vừa khung */
+/* 5. Tinh chỉnh cho màn hình điện thoại (≤ 480px) */
 @media (max-width: 480px) {
-
-  /* --- Container --- */
-  .wrap        { padding: 0 14px; }
-  .wrap.hdr-in { padding: 10px 14px; }
-
-  /* --- Hero trang chủ --- */
-  .hero        { padding: 36px 0 24px; }
-  .hero h1     { font-size: clamp(1.4rem, 6vw, 2rem); }
-  .hero p.lead { font-size: .92rem; }
-
-  /* --- Ví Cameo: số dư không được tràn --- */
-  .wallet-hero          { padding: 18px; }
-  .wallet-hero .balance {
-    font-size: clamp(1.6rem, 8vw, 2.2rem);
-    word-break: break-all;   /* nếu số quá dài (>10 triệu) vẫn xuống dòng */
+  .wrap { padding: 0 14px !important; }
+  
+  /* Ép tất cả các flex-container phải co lại */
+  .actions, .row, .card-body, .owner-box > div {
+    min-width: 0;
   }
-
-  /* --- Form & Modal --- */
-  .form-box { padding: 18px 14px; }
-  .modal    { padding: 18px 14px; }
-
-  /* --- Brand logo header --- */
-  .brand .txt b    { font-size: .85rem; }
-  .brand .txt span { font-size: .55rem; letter-spacing: .15em; }
-
-  /* --- Stats trang chủ --- */
-  .stats { gap: 10px; }
-  .stat  { padding: 14px 10px; }
-  .stat b{ font-size: 1.2rem; }
-
-  /* --- Nạp tiền nhanh --- */
-  .quick-amts        { grid-template-columns: repeat(auto-fill, minmax(100px,1fr)); gap: 8px; }
-  .quick-amts button { padding: 12px 8px; font-size: .85rem; }
-
-  /* --- Grid ví & KPI --- */
-  .kpi         { grid-template-columns: repeat(auto-fill, minmax(140px,1fr)); gap: 10px; }
-  .wallet-grid { grid-template-columns: 1fr; }
-
-  /* --- Button --- */
-  .btn    { padding: 10px 16px; font-size: .85rem; }
-  .btn.sm { padding: 6px 12px;  font-size: .78rem; }
-
-  /* --- Xem trước sheet TXT --- */
-  pre.sheet         { font-size: .78rem; padding: 12px; }
-  .preview-box .bar { padding: 8px 10px; font-size: .75rem; }
-
-  /* --- Trang chi tiết sheet --- */
-  .detail .cover-lg { max-width: 240px; }
-
-  /* --- Tiêu đề section --- */
-  .section-head    { margin: 26px 0 12px; }
-  .section-head h2 { font-size: 1.15rem; }
+  
+  /* Tiêu đề không bị tràn */
+  h1 { word-break: break-word; }
+  
+  /* Ảnh cover không tràn */
+  .detail .cover-lg { max-width: 100%; }
+  
+  /* Nút bấm nhỏ lại xíu */
+  .btn { padding: 9px 14px; font-size: 0.82rem; }
 }
-
-/* ---------- 6) MÀN HÌNH RẤT NHỎ (≤ 360px) ---------- */
-@media (max-width: 360px) {
-  .wrap        { padding: 0 10px; }
-  .wrap.hdr-in { padding: 10px; }
-
-  /* Ẩn tagline để tiết kiệm chỗ */
-  .brand .txt b    { font-size: .78rem; }
-  .brand .txt span { display: none; }
-
-  .wallet-hero .balance { font-size: 1.5rem; }
-  .stat b   { font-size: 1.1rem; }
-
-  .avatar.lg{ width: 60px; height: 60px; font-size: 1.3rem; }
-}
-
-/* ==================== HẾT PHẦN FIX ==================== */
 </style>
 </head>
 <body>
