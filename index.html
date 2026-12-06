@@ -2672,24 +2672,32 @@ function injectAudioButtons() {
   if (!pre) return;
 
   const isLocked = pre.classList.contains('locked');
-  const maxTimeMs = isLocked ? 12000 : Infinity;   // khoá: 12 giây đầu
+  const maxTimeMs = isLocked ? 12000 : Infinity;
   const maxNotes = 20000;
 
   const btnPlay = document.createElement('button');
   btnPlay.id = 'skyAudioBtn';
   btnPlay.className = 'btn gold';
   btnPlay.innerHTML = `${PLAY_ICON} Nghe thử`;
-  btnPlay.onclick = () => {
+  btnPlay.onclick = async () => {
     const text = pre.textContent || '';
     if (!text.trim()) { btnPlay.textContent = 'Sheet trống'; return; }
-    const r = playSkySheet(text, { maxNotes, maxTimeMs });
-    if (r.encrypted) { btnPlay.textContent = 'Sheet đã mã hoá'; return; }
-    if (!r.played) { btnPlay.textContent = 'Không đọc được nốt'; return; }
+    
     const orig = btnPlay.innerHTML;
     btnPlay.disabled = true;
+    btnPlay.innerHTML = `${PLAY_ICON} Đang tải âm thanh...`; // Báo hiệu chờ tải mp3
+
+    const r = await playSkySheet(text, { maxNotes, maxTimeMs });
+    
+    if (r.played === 0) { 
+      btnPlay.disabled = false;
+      btnPlay.innerHTML = orig;
+      btnPlay.textContent = 'Không đọc được nốt'; 
+      return; 
+    }
+    
     btnPlay.innerHTML = `${PLAY_ICON} ♪ ${r.played} nốt · ${Math.ceil(r.duration)}s${isLocked ? ' (preview)' : ''}`;
-    setTimeout(() => { btnPlay.disabled = false; btnPlay.innerHTML = orig; },
-               r.duration * 1000 + 500);
+    setTimeout(() => { btnPlay.disabled = false; btnPlay.innerHTML = orig; }, r.duration * 1000 + 500);
   };
 
   const btnStop = document.createElement('button');
