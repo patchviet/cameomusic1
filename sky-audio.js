@@ -1,4 +1,4 @@
-/* sky-audio.js — Bản Piano THẬT (đã sửa chuẩn Mapping 15 phím Sky) */
+/* sky-audio.js — Đã sửa chuẩn Mapping giống hệt tool MIDI (C4 liên tục) */
 let ctx = null;
 let buffers = {};
 let isLoaded = false;
@@ -27,24 +27,7 @@ const NOTE_MIDI = {
   A7: 105, C8: 108
 };
 
-// ĐÃ SỬA: Bản đồ 15 phím chuẩn của đàn Sky (0: C4, 1: C5, 2: D5...)
-const SKY_KEY_MIDI = [
-  60, // 0: C4
-  72, // 1: C5
-  74, // 2: D5
-  76, // 3: E5
-  77, // 4: F5
-  79, // 5: G5
-  69, // 6: A4
-  71, // 7: B4
-  72, // 8: C5
-  74, // 9: D5
-  76, // 10: E5
-  65, // 11: F4
-  67, // 12: G4
-  69, // 13: A4
-  71  // 14: B4
-];
+const MAJOR_STEPS = [0, 2, 4, 5, 7, 9, 11];
 
 export function initPiano() {
   if (ctx) return;
@@ -77,14 +60,21 @@ export function stopSkyAudio() {
   if (ctx && ctx.state === 'running') ctx.suspend();
 }
 
+// CHUẨN HOÁ LẠI HÀM NÀY THEO ĐÚNG TOOL CỦA BẠN
 function skyKeyMidi(keyStr, pitchLevel = 5) {
   const m = String(keyStr).trim().match(/Key(\d+)$/i);
   if (!m) return null;
-  const idx = parseInt(m[1], 10);
-  if (idx < 0 || idx > 14) return null;
-  let midi = SKY_KEY_MIDI[idx];
+  const keyIdx = parseInt(m[1], 10);
+  if (keyIdx < 0 || keyIdx > 14) return null;
+
+  // Map 0=C4 (60), 1=D4 (62), 2=E4 (64)... y hệt tool
+  const refMidi = 60; 
+  let midi = refMidi + Math.floor(keyIdx / 7) * 12 + MAJOR_STEPS[keyIdx % 7];
+  
+  // Dịch quãng tám nếu pitchLevel khác 5
   const octaveShift = (Number(pitchLevel) || 5) - 5;
   midi += octaveShift * 12;
+  
   return midi;
 }
 
@@ -98,7 +88,7 @@ function getSample(midi) {
   return { buffer: buffers[bestMidi], baseMidi: bestMidi };
 }
 
-function playMidiNote(midi, startAt, dur) {
+function playMidiNote(midi, startAt) {
   const { buffer, baseMidi } = getSample(midi);
   if (!buffer) return;
 
@@ -107,16 +97,18 @@ function playMidiNote(midi, startAt, dur) {
   source.playbackRate.value = Math.pow(2, (midi - baseMidi) / 12);
 
   const gain = ctx.createGain();
-  // ĐÃ SỬA: Cho ngân dài tự nhiên (giữ âm lượng, sau đó tắt từ từ)
+  // CHUẨN THEO TOOL: Độ dài nốt cố định 0.4s, sau đó ngân thêm 1s cho đẹp
+  const noteDur = 0.4;
+  
   gain.gain.setValueAtTime(1, startAt);
-  gain.gain.setValueAtTime(1, startAt + dur);
-  gain.gain.linearRampToValueAtTime(0.001, startAt + dur + 1.2); 
+  gain.gain.setValueAtTime(1, startAt + noteDur);
+  gain.gain.linearRampToValueAtTime(0.001, startAt + noteDur + 1.0); 
 
   source.connect(gain);
   gain.connect(ctx.destination);
   
   source.start(startAt);
-  source.stop(startAt + dur + 1.3);
+  source.stop(startAt + noteDur + 1.1);
 }
 
 export async function playSkySheet(text, opts = {}) {
@@ -148,6 +140,7 @@ export async function playSkySheet(text, opts = {}) {
   if (!notes.length) return { played: 0, duration: 0 };
   notes.sort((a, b) => a.time - b.time);
 
+  // XÓA KHOẢNG LẶNG ĐẦU: Nốt đầu tiên luôn phát ở giây 0
   const startOffset = notes[0].time || 0;
   const maxNotes = isFinite(opts.maxNotes) ? opts.maxNotes : 20000;
   const maxTimeMs = isFinite(opts.maxTimeMs) ? opts.maxTimeMs : Infinity;
@@ -173,25 +166,15 @@ export async function playSkySheet(text, opts = {}) {
         let midi = null;
         if (isJson) midi = skyKeyMidi(n.key, pitchLevel);
         else {
+          // Hỗ trợ text thuần A1-C7
           const m = String(n.key).match(/^([A-Ca-c])([1-7])$/);
           if (m) midi = 60 + { A: 0, B: 12, C: 24 }[m[1].toUpperCase()] + [0,2,4,5,7,9,11][+m[2]-1];
         }
 
         if (midi !== null) {
-          // ĐÃ SỬA: Tìm nốt tiếp theo CÓ THỜI GIAN LỚN HƠN để tính độ ngân (tránh tắt tiếng khi bấm hợp âm)
-          let nextMs = (n.time - startOffset) + 400; 
-          for (let j = nextNoteIndex + 1; j < notes.length; j++) {
-            if (notes[j].time > n.time) {
-              nextMs = notes[j].time - startOffset;
-              break;
-            }
-          }
-          
-          let durSec = Math.min(2.5, Math.max(0.3, ((nextMs - (n.time - startOffset)) / 1000) * 0.9));
-          if (!isFinite(durSec) || durSec <= 0) durSec = 0.4;
-          
-          playMidiNote(midi, scheduledTime, durSec);
-          if (noteTime + durSec > maxEnd) maxEnd = noteTime + durSec;
+          playMidiNote(midi, scheduledTime);
+          const endAt = noteTime + 1.4; // 0.4s phát + 1s ngân
+          if (endAt > maxEnd) maxEnd = endAt;
         }
         nextNoteIndex++;
       } else {
@@ -199,7 +182,7 @@ export async function playSkySheet(text, opts = {}) {
       }
     }
 
-    if (nextNoteIndex >= notes.length && time > startTime + maxEnd + 2.0) {
+    if (nextNoteIndex >= notes.length && time > startTime + maxEnd + 1.0) {
       clearInterval(playTimer);
       ctx.suspend();
     }
