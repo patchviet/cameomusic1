@@ -2841,6 +2841,52 @@ window.addEventListener('load', () => setTimeout(injectAudioButtons, 250));
 new MutationObserver(() => {
   if (document.querySelector('.actions') && !document.querySelector('#skyAudioBtn')) injectAudioButtons();
 }).observe(document.body, { childList: true, subtree: true });
+document.addEventListener('click', async (e) => {
+  // Tìm xem có phải bấm vào nút có data-act="download" không
+  const btn = e.target.closest('[data-act="download"]');
+  if (!btn) return;
+
+  const id = btn.dataset.id;
+  const s = sheetById(id); // Lấy thông tin sheet
+  if (!s || !s.file_url) return toast('Không tìm thấy file', 'error');
+
+  try {
+    toast('Đang tải file...', 'info');
+    
+    // Lấy đường dẫn file
+    let filePath = s.file_url;
+    if (filePath.startsWith('http')) {
+      filePath = filePath.split('/sheets/')[1]; 
+    }
+
+    // Lấy link tải (ép tải xuống bằng download: true)
+    const { data, error } = await supabase.storage
+      .from('sheets')
+      .createSignedUrl(filePath, 60, { download: true });
+
+    if (error) throw error;
+
+    // Tải file ngầm
+    const response = await fetch(data.signedUrl);
+    const blob = await response.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    
+    // Ép trình duyệt tải về
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = s.title + '.' + (s.format || 'txt'); 
+    document.body.appendChild(a);
+    a.click();
+    
+    a.remove();
+    window.URL.revokeObjectURL(blobUrl);
+    toast('Tải thành công!', 'ok');
+    
+  } catch (err) {
+    console.error('Lỗi tải file:', err);
+    toast('Lỗi: Không tải được file.', 'error');
+  }
+});
 </script>
 </body>
 </html>
