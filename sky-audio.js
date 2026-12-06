@@ -1,12 +1,62 @@
-/* sky-audio.js — Bản Piano tối ưu, chống lag tuyệt đối bằng Look-ahead Scheduler */
-let skyPlayback = null;
+/* sky-audio.js — Bản Piano THẬT (dùng file âm thanh mẫu) */
+let ctx = null;
+let buffers = {};
+let isLoaded = false;
+let loadPromise = null;
+let playTimer = null;
+
+const SAMPLE_URLS = {
+  A0: 'A0.mp3', C1: 'C1.mp3', 'D#1': 'Ds1.mp3', 'F#1': 'Fs1.mp3',
+  A1: 'A1.mp3', C2: 'C2.mp3', 'D#2': 'Ds2.mp3', 'F#2': 'Fs2.mp3',
+  A2: 'A2.mp3', C3: 'C3.mp3', 'D#3': 'Ds3.mp3', 'F#3': 'Fs3.mp3',
+  A3: 'A3.mp3', C4: 'C4.mp3', 'D#4': 'Ds4.mp3', 'F#4': 'Fs4.mp3',
+  A4: 'A4.mp3', C5: 'C5.mp3', 'D#5': 'Ds5.mp3', 'F#5': 'Fs5.mp3',
+  A5: 'A5.mp3', C6: 'C6.mp3', 'D#6': 'Ds6.mp3', 'F#6': 'Fs6.mp3',
+  A6: 'A6.mp3', C7: 'C7.mp3', 'D#7': 'Ds7.mp3', 'F#7': 'Fs7.mp3',
+  A7: 'A7.mp3', C8: 'C8.mp3'
+};
+
+const NOTE_MIDI = {
+  A0: 21, C1: 24, 'D#1': 27, 'F#1': 30,
+  A1: 33, C2: 36, 'D#2': 39, 'F#2': 42,
+  A2: 45, C3: 48, 'D#3': 51, 'F#3': 54,
+  A3: 57, C4: 60, 'D#4': 63, 'F#4': 66,
+  A4: 69, C5: 72, 'D#5': 75, 'F#5': 78,
+  A5: 81, C6: 84, 'D#6': 87, 'F#6': 90,
+  A6: 93, C7: 96, 'D#7': 99, 'F#7': 102,
+  A7: 105, C8: 108
+};
+
+// Tự động tải âm thanh chạy ngầm ngay khi web mở
+export function initPiano() {
+  if (ctx) return;
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  ctx.suspend(); 
+  
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.value = -24;
+  compressor.ratio.value = 12;
+  compressor.connect(ctx.destination);
+
+  const baseURL = 'https://tonejs.github.io/audio/salamander/';
+  loadPromise = Promise.all(
+    Object.keys(SAMPLE_URLS).map(async (name) => {
+      try {
+        const res = await fetch(baseURL + SAMPLE_URLS[name]);
+        const arrayBuffer = await res.arrayBuffer();
+        const buffer = await ctx.decodeAudioData(arrayBuffer);
+        buffers[NOTE_MIDI[name]] = buffer;
+      } catch (e) {
+        console.warn('Lỗi tải mẫu piano:', name, e);
+      }
+    })
+  ).then(() => { isLoaded = true; });
+}
+initPiano();
 
 export function stopSkyAudio() {
-  if (skyPlayback) {
-    if (skyPlayback.timer) clearInterval(skyPlayback.timer);
-    try { skyPlayback.ctx.close(); } catch {}
-    skyPlayback = null;
-  }
+  if (playTimer) clearInterval(playTimer);
+  if (ctx && ctx.state === 'running') ctx.suspend();
 }
 
 const SKY_KEY_MIDI = [
@@ -14,9 +64,8 @@ const SKY_KEY_MIDI = [
   69, 71, 72, 74, 76,
   65, 67, 69, 71, 72
 ];
-const midiToFreq = m => 440 * Math.pow(2, (m - 69) / 12);
 
-function skyKeyFreq(keyStr, pitchLevel = 5) {
+function skyKeyMidi(keyStr, pitchLevel = 5) {
   const m = String(keyStr).trim().match(/Key(\d+)$/i);
   if (!m) return null;
   const idx = parseInt(m[1], 10);
@@ -24,134 +73,83 @@ function skyKeyFreq(keyStr, pitchLevel = 5) {
   let midi = SKY_KEY_MIDI[idx];
   const octaveShift = (Number(pitchLevel) || 5) - 5;
   midi += octaveShift * 12;
-  return midiToFreq(midi);
+  return midi;
 }
 
-function detectSkyJson(text) {
-  if (!text || typeof text !== 'string') return null;
-  if (!text.includes('"songNotes"')) return null;
-  if (/"isEncrypted"\s*:\s*true/.test(text)) {
-    return { encrypted: true, notes: [], pitchLevel: 5 };
+function getSample(midi) {
+  let bestMidi = null;
+  let minDiff = Infinity;
+  for (let m in buffers) {
+    let diff = Math.abs(midi - Number(m));
+    if (diff < minDiff) { minDiff = diff; bestMidi = Number(m); }
   }
-
-  let pitchLevel = 5;
-  let notes = [];
-
-  try {
-    const parsed = JSON.parse(text);
-    const song = Array.isArray(parsed) ? parsed[0] : parsed;
-    if (song && Array.isArray(song.songNotes)) {
-      if (song.pitchLevel) pitchLevel = Number(song.pitchLevel);
-      notes = song.songNotes.map(n => ({ time: Number(n.time) || 0, key: n.key }));
-    }
-  } catch (e) {
-    const pitchMatch = text.match(/"pitchLevel"\s*:\s*(\d+)/);
-    pitchLevel = pitchMatch ? parseInt(pitchMatch[1], 10) : 5;
-    const re = /"time"\s*:\s*(\d+)\s*,\s*"key"\s*:\s*"([^"]+)"/g;
-    let m;
-    while ((m = re.exec(text)) !== null) {
-      notes.push({ time: parseInt(m[1], 10), key: m[2] });
-    }
-  }
-
-  if (!notes.length) return null;
-  notes.sort((a, b) => a.time - b.time);
-  return { notes, pitchLevel, encrypted: false };
+  return { buffer: buffers[bestMidi], baseMidi: bestMidi };
 }
 
-function parseTextNote(tok) {
-  const m = String(tok).match(/^([A-Ca-c])([1-7])$/);
-  if (m) {
-    const row = m[1].toUpperCase();
-    const idx = +m[2] - 1;
-    return midiToFreq(60 + { A: 0, B: 12, C: 24 }[row] + [0,2,4,5,7,9,11][idx]);
-  }
-  const num = parseInt(tok, 10) - 1;
-  if (!isNaN(num) && num >= 0 && num <= 20) {
-    const row = ['A','B','C'][Math.floor(num / 7)];
-    const idx = num % 7;
-    return midiToFreq(60 + { A: 0, B: 12, C: 24 }[row] + [0,2,4,5,7,9,11][idx]);
-  }
-  return null;
+function playMidiNote(midi, startAt, dur) {
+  const { buffer, baseMidi } = getSample(midi);
+  if (!buffer) return;
+
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.playbackRate.value = Math.pow(2, (midi - baseMidi) / 12);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(1, startAt);
+  gain.gain.setValueAtTime(1, startAt + dur);
+  gain.gain.exponentialRampToValueAtTime(0.001, startAt + dur + 0.5);
+
+  source.connect(gain);
+  gain.connect(ctx.destination);
+  
+  source.start(startAt);
+  source.stop(startAt + dur + 0.6);
 }
 
-// Tạo âm thanh Piano: 1 sóng Triangle (ấm) + 1 sóng Sine (tiếng gõ)
-function schedulePianoTone(ctx, freq, startAt, dur) {
-  const ringDur = Math.max(dur * 1.5, 1.2); 
-
-  const osc1 = ctx.createOscillator();
-  osc1.type = 'triangle';
-  osc1.frequency.value = freq;
-  osc1.detune.value = (Math.random() - 0.5) * 5; // Tạo độ rung tự nhiên
-
-  const osc2 = ctx.createOscillator();
-  osc2.type = 'sine';
-  osc2.frequency.value = freq * 2;
-
-  const gain1 = ctx.createGain();
-  const gain2 = ctx.createGain();
-  const masterGain = ctx.createGain();
-
-  gain1.gain.value = 0.8;
-  gain2.gain.value = 0.15; 
-
-  osc1.connect(gain1);
-  osc2.connect(gain2);
-  gain1.connect(masterGain);
-  gain2.connect(masterGain);
-  masterGain.connect(ctx.destination);
-
-  masterGain.gain.setValueAtTime(0, startAt);
-  masterGain.gain.linearRampToValueAtTime(0.25, startAt + 0.01); 
-  masterGain.gain.exponentialRampToValueAtTime(0.001, startAt + ringDur); 
-
-  osc1.start(startAt);
-  osc1.stop(startAt + ringDur + 0.05);
-  osc2.start(startAt);
-  osc2.stop(startAt + ringDur + 0.05);
-}
-
-export function playSkySheet(text, opts = {}) {
+export async function playSkySheet(text, opts = {}) {
   stopSkyAudio();
-  
-  const maxNotes = Math.min(Number(opts.maxNotes) || 5000, 5000);
-  const maxTimeMs = isFinite(opts.maxTimeMs) ? opts.maxTimeMs : Infinity;
+  if (!isLoaded) await loadPromise;
+  if (ctx.state === 'suspended') await ctx.resume();
 
-  const json = detectSkyJson(text);
   let notes = [];
   let pitchLevel = 5;
-
-  if (json) {
-    if (json.encrypted) return { played: 0, duration: 0, encrypted: true };
-    notes = json.notes;
-    pitchLevel = json.pitchLevel;
+  
+  const isJson = text.includes('"songNotes"');
+  if (isJson) {
+    try {
+      const parsed = JSON.parse(text);
+      const song = Array.isArray(parsed) ? parsed[0] : parsed;
+      if (song && Array.isArray(song.songNotes)) {
+        if (song.pitchLevel) pitchLevel = Number(song.pitchLevel);
+        notes = song.songNotes.map(n => ({ time: Number(n.time) || 0, key: n.key }));
+      }
+    } catch (e) {
+      const re = /"time"\s*:\s*(\d+)\s*,\s*"key"\s*:\s*"([^"]+)"/g;
+      let m; while ((m = re.exec(text)) !== null) notes.push({ time: parseInt(m[1], 10), key: m[2] });
+    }
   } else {
-    // Parse plain text
-    const tokens = (String(text).match(/[A-Ca-c][1-7]|\b(?:[1-9]|1[0-9]|2[01])\b/g) || []).slice(0, maxNotes);
-    notes = tokens.map((tok, i) => ({ time: i * 500, key: tok })); // Giả lập time cho text thuần
+    const tokens = (String(text).match(/[A-Ca-c][1-7]|\b(?:[1-9]|1[0-9]|2[01])\b/g) || []);
+    notes = tokens.map((tok, i) => ({ time: i * 500, key: tok }));
   }
 
   if (!notes.length) return { played: 0, duration: 0 };
+  notes.sort((a, b) => a.time - b.time);
 
-  // Cắt khoảng lặng đầu (nếu có)
   const startOffset = notes[0].time || 0;
-  if (isFinite(maxTimeMs)) notes = notes.filter(n => (n.time - startOffset) <= maxTimeMs);
-  if (isFinite(maxNotes)) notes = notes.slice(0, maxNotes);
+  const maxNotes = isFinite(opts.maxNotes) ? opts.maxNotes : 20000;
+  const maxTimeMs = isFinite(opts.maxTimeMs) ? opts.maxTimeMs : Infinity;
   
+  if (isFinite(maxTimeMs)) notes = notes.filter(n => (n.time - startOffset) <= maxTimeMs);
+  notes = notes.slice(0, maxNotes);
   if (!notes.length) return { played: 0, duration: 0 };
 
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  if (ctx.state === 'suspended') ctx.resume();
-
-  // Thiết lập bộ đếm thời gian
-  const startTime = ctx.currentTime + 0.1; 
+  const startTime = ctx.currentTime + 0.1;
   let nextNoteIndex = 0;
   let maxEnd = 0;
 
-  // Hàm cập nhật âm thanh mỗi 25ms
-  const timer = setInterval(() => {
+  playTimer = setInterval(() => {
     const time = ctx.currentTime;
-    const lookahead = 0.15; // Lên lịch trước 150ms
+    const lookahead = 0.15;
 
     while (nextNoteIndex < notes.length) {
       const n = notes[nextNoteIndex];
@@ -159,34 +157,32 @@ export function playSkySheet(text, opts = {}) {
       const scheduledTime = startTime + noteTime;
 
       if (scheduledTime < time + lookahead) {
-        let freq = null;
-        if (json) freq = skyKeyFreq(n.key, pitchLevel);
-        else freq = parseTextNote(n.key);
+        let midi = null;
+        if (isJson) midi = skyKeyMidi(n.key, pitchLevel);
+        else {
+          const m = String(n.key).match(/^([A-Ca-c])([1-7])$/);
+          if (m) midi = 60 + { A: 0, B: 12, C: 24 }[m[1].toUpperCase()] + [0,2,4,5,7,9,11][+m[2]-1];
+        }
 
-        if (freq) {
+        if (midi !== null) {
           const nextMs = nextNoteIndex < notes.length - 1 ? (notes[nextNoteIndex + 1].time - startOffset) : (n.time - startOffset) + 400;
           let durSec = Math.min(1.5, Math.max(0.1, ((nextMs - (n.time - startOffset)) / 1000) * 0.9));
           if (!isFinite(durSec) || durSec <= 0) durSec = 0.35;
           
-          schedulePianoTone(ctx, freq, scheduledTime, durSec);
-          const endAt = noteTime + Math.max(durSec * 1.5, 1.2);
-          if (endAt > maxEnd) maxEnd = endAt;
+          playMidiNote(midi, scheduledTime, durSec);
+          if (noteTime + durSec > maxEnd) maxEnd = noteTime + durSec;
         }
         nextNoteIndex++;
       } else {
-        break; // Chưa tới thời gian, chờ vòng lặp sau
+        break;
       }
     }
 
-    // Nếu đã phát hết và đợi âm thanh cuối ngân xong thì dọn dẹp
     if (nextNoteIndex >= notes.length && time > startTime + maxEnd + 1.0) {
-      clearInterval(timer);
-      try { ctx.close(); } catch {}
-      if (skyPlayback && skyPlayback.ctx === ctx) skyPlayback = null;
+      clearInterval(playTimer);
+      ctx.suspend();
     }
   }, 25);
-
-  skyPlayback = { ctx, timer };
 
   return { played: notes.length, duration: maxEnd };
 }
