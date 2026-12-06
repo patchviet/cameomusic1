@@ -378,6 +378,61 @@ import {
 } from './supabase-client.js';
 
 const db = cache;
+// =========================================================
+// BẮT SỰ KIỆN TẢI SHEET (THÊM MỚI)
+// =========================================================
+document.addEventListener('click', async (e) => {
+  // Tìm nút có data-act="download"
+  const btn = e.target.closest('[data-act="download"]');
+  if (!btn) return;
+
+  const id = btn.dataset.id;
+  const s = sheetById(id); // Hàm này đã có sẵn trong index.html của bạn
+  if (!s || !s.file_url) return toast('Không tìm thấy file', 'error');
+
+  try {
+    toast('Đang chuẩn bị tải file...', 'info');
+    
+    // 1. Lấy đường dẫn file
+    let filePath = s.file_url;
+    if (filePath.startsWith('http')) {
+      // Cắt lấy phần path sau tên bucket 'sheets/'
+      filePath = filePath.split('/sheets/')[1]; 
+    }
+
+    // 2. Tạo link tải tạm thời (Signed URL) có thời hạn 60 giây
+    // Cách này an toàn, không sợ lỗi phân quyền (kể cả bucket Private)
+    const { data, error } = await supabase.storage
+      .from('sheets')
+      .createSignedUrl(filePath, 60);
+
+    if (error) throw error;
+
+    // 3. Tải file về dưới dạng Blob
+    const response = await fetch(data.signedUrl);
+    if (!response.ok) throw new Error('Lỗi mạng khi tải file');
+    
+    const blob = await response.blob();
+    const blobUrl = window.URL.createObjectURL(blob);
+    
+    // 4. Tạo thẻ <a> ảo để ép trình duyệt tải xuống
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = `${s.title}.${s.format || 'txt'}`; // Tên file khi tải về (VD: Walk.txt)
+    document.body.appendChild(a);
+    a.click();
+    
+    // 5. Dọn dẹp
+    a.remove();
+    window.URL.revokeObjectURL(blobUrl);
+    toast('Tải thành công!', 'ok');
+    
+  } catch (err) {
+    console.error('Lỗi tải file:', err);
+    toast('Không tải được file. Vui lòng thử lại.', 'error');
+  }
+});
+// =========================================================
 let session = null;
 let route = {};
 
