@@ -760,7 +760,16 @@ function sheetView(id) {
   const reviews = cache.reviews.filter(x => x.sheet_id === s.id);
   const related = publicSheets().filter(x => x.id !== s.id && (x.category_id === s.category_id || x.owner_id === s.owner_id)).slice(0,4);
 
-  const previewHtml = '';
+  let previewHtml = '';
+  if (s.format === 'txt' && s.preview_content) {
+    const shown = access ? s.preview_content : s.preview_content.split('\n').slice(0,6).join('\n') + '\n…';
+    previewHtml = `<div class="preview-box">
+      <div class="bar"><span>${icon('music')} Xem trước (TXT)</span><span>${access?'Toàn bộ':'Giới hạn'}</span></div>
+      <pre class="sheet ${access?'':'locked'}">${esc(shown)}</pre>
+      ${access ? `<div style="padding:10px 14px;border-top:1px solid var(--line)"><button class="btn sm ghost" data-act="copyPreview" data-id="${s.id}">Sao chép nội dung</button></div>`
+        : `<div class="locked-note">${icon('lock')} Mua sheet để xem và tải toàn bộ nội dung.</div>`}
+    </div>`;
+  }
 
   let buyArea = '';
   if (s.price > 0) {
@@ -2649,62 +2658,6 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal()
       </div>`);
   }
 })();
-</script>
-<script type="module">
-import { playSkySheet, stopSkyAudio } from './sky-audio.js';
-
-const PLAY_ICON = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="18" r="3"/><circle cx="18" cy="16" r="3"/><path d="M10 18V6l11-2v12"/></svg>`;
-
-function injectAudioButtons() {
-  const actions = document.querySelector('.actions');
-  if (!actions) return;
-  if (document.querySelector('#skyAudioBtn')) return;
-  const pre = document.querySelector('pre.sheet');
-  if (!pre) return;
-
-  const isLocked = pre.classList.contains('locked');
-  const maxTimeMs = isLocked ? 12000 : Infinity;
-  const maxNotes = 20000;
-
-  const btnPlay = document.createElement('button');
-  btnPlay.id = 'skyAudioBtn';
-  btnPlay.className = 'btn gold';
-  btnPlay.innerHTML = `${PLAY_ICON} Nghe thử`;
-  btnPlay.onclick = async () => {
-    const text = pre.textContent || '';
-    if (!text.trim()) { btnPlay.textContent = 'Sheet trống'; return; }
-    
-    const orig = btnPlay.innerHTML;
-    btnPlay.disabled = true;
-    btnPlay.innerHTML = `${PLAY_ICON} Đang tải âm thanh...`; // Báo hiệu chờ tải mp3
-
-    const r = await playSkySheet(text, { maxNotes, maxTimeMs });
-    
-    if (r.played === 0) { 
-      btnPlay.disabled = false;
-      btnPlay.innerHTML = orig;
-      btnPlay.textContent = 'Không đọc được nốt'; 
-      return; 
-    }
-    
-    btnPlay.innerHTML = `${PLAY_ICON} ♪ ${r.played} nốt · ${Math.ceil(r.duration)}s${isLocked ? ' (preview)' : ''}`;
-    setTimeout(() => { btnPlay.disabled = false; btnPlay.innerHTML = orig; }, r.duration * 1000 + 500);
-  };
-
-  const btnStop = document.createElement('button');
-  btnStop.className = 'btn ghost sm';
-  btnStop.textContent = 'Dừng';
-  btnStop.onclick = () => stopSkyAudio();
-
-  actions.appendChild(btnPlay);
-  actions.appendChild(btnStop);
-}
-
-window.addEventListener('hashchange', () => { stopSkyAudio(); setTimeout(injectAudioButtons, 120); });
-window.addEventListener('load', () => setTimeout(injectAudioButtons, 250));
-new MutationObserver(() => {
-  if (document.querySelector('.actions') && !document.querySelector('#skyAudioBtn')) injectAudioButtons();
-}).observe(document.body, { childList: true, subtree: true });
 </script>
 <script type="module">
 import { playSkySheet, stopSkyAudio } from './sky-audio.js';
