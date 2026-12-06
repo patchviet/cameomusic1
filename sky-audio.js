@@ -20,7 +20,7 @@ const SKY_KEY_MIDI = [
 const midiToFreq = m => 440 * Math.pow(2, (m - 69) / 12);
 
 function skyKeyFreq(keyStr, pitchLevel = 5) {
-  const m = String(keyStr).match(/Key(\d+)$/i);
+  const m = String(keyStr).trim().match(/Key(\d+)$/i);
   if (!m) return null;
   const idx = parseInt(m[1], 10);
   if (idx < 0 || idx > 14) return null;
@@ -30,21 +30,38 @@ function skyKeyFreq(keyStr, pitchLevel = 5) {
   return midiToFreq(midi);
 }
 
-/* Regex rút gọn — chấp nhận được cả JSON bị cắt cụt, pretty-print, ... */
 function detectSkyJson(text) {
   if (!text || typeof text !== 'string') return null;
   if (!text.includes('"songNotes"')) return null;
   if (/"isEncrypted"\s*:\s*true/.test(text)) {
     return { encrypted: true, notes: [], pitchLevel: 5 };
   }
-  const pitchMatch = text.match(/"pitchLevel"\s*:\s*(\d+)/);
-  const pitchLevel = pitchMatch ? parseInt(pitchMatch[1], 10) : 5;
-  const re = /\{\s*"time"\s*:\s*(\d+)\s*,\s*"key"\s*:\s*"([^"]+)"\s*\}/g;
-  const notes = [];
-  let m;
-  while ((m = re.exec(text)) !== null) {
-    notes.push({ time: parseInt(m[1], 10), key: m[2] });
+
+  let pitchLevel = 5;
+  let notes = [];
+
+  // Cách 1: Thử parse chuẩn JSON (nếu file không bị cắt cụt)
+  try {
+    const parsed = JSON.parse(text);
+    const song = Array.isArray(parsed) ? parsed[0] : parsed;
+    if (song && Array.isArray(song.songNotes)) {
+      if (song.pitchLevel) pitchLevel = Number(song.pitchLevel);
+      notes = song.songNotes.map(n => ({ time: Number(n.time) || 0, key: n.key }));
+    }
+  } catch (e) {
+    // Cách 2: Regex lỏng (dành cho file bị cắt ngắn hoặc có thuộc tính lạ)
+    const pitchMatch = text.match(/"pitchLevel"\s*:\s*(\d+)/);
+    pitchLevel = pitchMatch ? parseInt(pitchMatch[1], 10) : 5;
+    
+    // Regex mới: Không cần đóng ngoặc ngay lập tức, chỉ cần tìm cặp time/key
+    const re = /"time"\s*:\s*(\d+)\s*,\s*"key"\s*:\s*"([^"]+)"/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      notes.push({ time: parseInt(m[1], 10), key: m[2] });
+    }
   }
+
+  if (!notes.length) return null;
   notes.sort((a, b) => a.time - b.time);
   return { notes, pitchLevel, encrypted: false };
 }
@@ -89,11 +106,6 @@ function scheduleTone(ctx, freq, startAt, dur) {
   osc2.stop(startAt + dur + 0.02);
 }
 
-/**
- * @param {string} text
- * @param {{maxNotes?:number, maxTimeMs?:number}} opts
- * @returns {{played:number, duration:number, encrypted?:boolean}}
- */
 export function playSkySheet(text, opts = {}) {
   stopSkyAudio();
   const { maxNotes = 20000, maxTimeMs = Infinity } = opts;
