@@ -254,6 +254,146 @@ footer.site{margin-top:auto;border-top:1px solid var(--line);background:rgba(8,1
 .withdraw-summary .v{font-weight:800;color:var(--ivory)}
 .alert-pulse{animation:pulse 1.4s ease-in-out infinite}
 @keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(255,123,138,.5)}50%{box-shadow:0 0 0 8px rgba(255,123,138,0)}}
+/* ============================================================
+   MOBILE OVERFLOW FIX — Sửa tràn màn hình trên điện thoại
+   ============================================================ */
+
+/* ---------- 1) CHẶN CUỘN NGANG TOÀN TRANG ---------- */
+html, body {
+  max-width: 100%;
+  overflow-x: hidden;   /* fallback cho trình duyệt cũ */
+  overflow-x: clip;     /* trình duyệt mới: giữ được sticky header */
+}
+
+/* ---------- 2) ẢNH / SVG KHÔNG VƯỢT KHUNG ---------- */
+img, svg, video, canvas {
+  max-width: 100%;
+  height: auto;
+}
+
+/* ---------- 3) CHO FLEX/GRID CON CO LẠI + NGẮT CHỮ DÀI ----------
+   Các class dưới đây chứa text dài hoặc số tiền lớn,
+   thiếu min-width:0 sẽ đẩy khung cha rộng ra ngoài viewport. */
+.comment .body,
+.comment .txt,
+.notif .body,
+.notif p,
+.notif b,
+.notice,
+.method-row > div,
+.owner-box > div,
+.withdraw-summary,
+.card-body,
+.modal,
+.form-box,
+.copy-field .v,
+.detail,
+.section-head,
+.wallet-hero,
+.preview-box,
+.creator-card .info,
+.wallet-tile,
+.kpi .card,
+.stat,
+.wallet-menu-row span,
+.dropdown .who,
+.userbtn {
+  min-width: 0;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+/* ---------- 4) SỬA HEADER TRÊN TABLET/MOBILE (<1080px) ----------
+   Lỗi gốc: .hdr-in{padding:12px 0} xoá mất lề 20px của .wrap
+   khiến search bar & nút user dính sát mép / tràn ra ngoài */
+@media (max-width: 1080px) {
+  .wrap.hdr-in {
+    padding: 12px 20px;   /* giữ lề 2 bên 20px */
+  }
+
+  /* Dropdown menu phải nằm gọn trong màn hình */
+  .dropdown {
+    position: fixed;
+    top: 76px;
+    left: 14px;
+    right: 14px;
+    max-width: calc(100vw - 28px);
+  }
+}
+
+/* ---------- 5) ĐIỆN THOẠI (≤ 480px) ----------
+   Giảm font-size & padding để nội dung vừa khung */
+@media (max-width: 480px) {
+
+  /* --- Container --- */
+  .wrap        { padding: 0 14px; }
+  .wrap.hdr-in { padding: 10px 14px; }
+
+  /* --- Hero trang chủ --- */
+  .hero        { padding: 36px 0 24px; }
+  .hero h1     { font-size: clamp(1.4rem, 6vw, 2rem); }
+  .hero p.lead { font-size: .92rem; }
+
+  /* --- Ví Cameo: số dư không được tràn --- */
+  .wallet-hero          { padding: 18px; }
+  .wallet-hero .balance {
+    font-size: clamp(1.6rem, 8vw, 2.2rem);
+    word-break: break-all;   /* nếu số quá dài (>10 triệu) vẫn xuống dòng */
+  }
+
+  /* --- Form & Modal --- */
+  .form-box { padding: 18px 14px; }
+  .modal    { padding: 18px 14px; }
+
+  /* --- Brand logo header --- */
+  .brand .txt b    { font-size: .85rem; }
+  .brand .txt span { font-size: .55rem; letter-spacing: .15em; }
+
+  /* --- Stats trang chủ --- */
+  .stats { gap: 10px; }
+  .stat  { padding: 14px 10px; }
+  .stat b{ font-size: 1.2rem; }
+
+  /* --- Nạp tiền nhanh --- */
+  .quick-amts        { grid-template-columns: repeat(auto-fill, minmax(100px,1fr)); gap: 8px; }
+  .quick-amts button { padding: 12px 8px; font-size: .85rem; }
+
+  /* --- Grid ví & KPI --- */
+  .kpi         { grid-template-columns: repeat(auto-fill, minmax(140px,1fr)); gap: 10px; }
+  .wallet-grid { grid-template-columns: 1fr; }
+
+  /* --- Button --- */
+  .btn    { padding: 10px 16px; font-size: .85rem; }
+  .btn.sm { padding: 6px 12px;  font-size: .78rem; }
+
+  /* --- Xem trước sheet TXT --- */
+  pre.sheet         { font-size: .78rem; padding: 12px; }
+  .preview-box .bar { padding: 8px 10px; font-size: .75rem; }
+
+  /* --- Trang chi tiết sheet --- */
+  .detail .cover-lg { max-width: 240px; }
+
+  /* --- Tiêu đề section --- */
+  .section-head    { margin: 26px 0 12px; }
+  .section-head h2 { font-size: 1.15rem; }
+}
+
+/* ---------- 6) MÀN HÌNH RẤT NHỎ (≤ 360px) ---------- */
+@media (max-width: 360px) {
+  .wrap        { padding: 0 10px; }
+  .wrap.hdr-in { padding: 10px; }
+
+  /* Ẩn tagline để tiết kiệm chỗ */
+  .brand .txt b    { font-size: .78rem; }
+  .brand .txt span { display: none; }
+
+  .wallet-hero .balance { font-size: 1.5rem; }
+  .stat b   { font-size: 1.1rem; }
+
+  .avatar.lg{ width: 60px; height: 60px; font-size: 1.3rem; }
+}
+
+/* ==================== HẾT PHẦN FIX ==================== */
 </style>
 </head>
 <body>
@@ -372,27 +512,6 @@ const LOGO_FULL = `<svg viewBox="0 0 64 64" role="img" aria-label="Logo" xmlns="
 <path d="M42.2 44V23.5" stroke="#f2d18b" stroke-width="3.4" stroke-linecap="round"/>
 <path d="M42.2 23.5c3.6.4 6 2.2 7.4 4.8" stroke="#f2d18b" stroke-width="3.4" stroke-linecap="round" fill="none"/></svg>`;
 
-// Hàm ép trình duyệt tải file về máy
-window.forceDownload = async function(url, title) {
-  if (!url) return alert('File không tồn tại!');
-  try {
-    const res = await fetch(url);
-    const blob = await res.blob();
-    const a = document.createElement('a');
-    const objectUrl = URL.createObjectURL(blob);
-    a.href = objectUrl;
-    let ext = '.txt';
-    const match = url.match(/\.([a-z0-9]+)(?:\?|$)/i);
-    if (match) ext = '.' + match[1];
-    a.download = title + ext;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(objectUrl);
-  } catch (err) {
-    window.open(url, '_blank'); 
-  }
-};
 /* QUERY HELPERS */
 const EMPTY_WALLET = { user_id:null, topup_balance:0, pending_earnings:0, available_earnings:0, locked_withdrawal:0, total_topup:0, total_earned:0, total_withdrawn:0 };
 const currentUser = () => cache.profile;
@@ -794,12 +913,12 @@ function sheetView(id) {
 
   let buyArea = '';
   if (s.price > 0) {
-    if (access) buyArea = `<button class="btn primary" onclick="window.forceDownload('${esc(s.file_url)}', '${esc(s.title)}')">${icon('download')} Tải sheet</button>`;
+    if (access) buyArea = `<button class="btn primary" data-act="download" data-id="${s.id}">${icon('download')} Tải sheet</button>`;
     else if (!u) buyArea = `<a class="btn primary" href="#/login">${icon('lock')} Đăng nhập để mua</a>`;
     else if (wallet.topup_balance >= s.price) buyArea = `<button class="btn gold" data-act="buy" data-id="${s.id}">${icon('wallet')} Mua ngay · ${fmtVnd(s.price)}</button>`;
     else buyArea = `<button class="btn gold" data-act="needTopup" data-id="${s.id}">${icon('wallet')} Mua ngay · ${fmtVnd(s.price)}</button>`;
   } else {
-    buyArea = u ? `<button class="btn primary" onclick="window.forceDownload('${esc(s.file_url)}', '${esc(s.title)}')">${icon('download')} Tải sheet miễn phí</button>`
+    buyArea = u ? `<button class="btn primary" data-act="download" data-id="${s.id}">${icon('download')} Tải sheet miễn phí</button>`
                 : `<a class="btn primary" href="#/login">${icon('lock')} Đăng nhập để tải</a>`;
   }
 
